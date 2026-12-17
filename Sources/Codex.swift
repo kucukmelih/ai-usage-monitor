@@ -2,7 +2,7 @@ import Foundation
 
 struct Codex: Source {
   let service = Service.codex
-  func read() async throws -> [Quota] {
+  func read() async throws -> Reading {
     let rpc = """
       {"id":1,"method":"initialize","params":{"clientInfo":{"name":"ai_usage","version":"1.0"}}}
       {"method":"initialized","params":{}}
@@ -12,7 +12,9 @@ struct Codex: Source {
     guard let result = response["result"] as? JSON else {
       throw Issue("Codex oturumunu kontrol edin")
     }
-    return parse(result)
+    let plan = (result["rateLimits"] as? JSON)?["planType"] as? String
+    return Reading(
+      rows: parse(result), resets: SavedResets(result["rateLimitResetCredits"], plan: plan))
   }
   func parse(_ json: JSON) -> [Quota] {
     var limits = json["rateLimitsByLimitId"] as? [String: JSON] ?? [:]

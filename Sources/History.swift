@@ -5,6 +5,13 @@ enum Period: String, CaseIterable {
   case day = "Günlük"
   case week = "Haftalık"
   case month = "Aylık"
+  var current: String {
+    switch self {
+    case .day: return "Bugün"
+    case .week: return "Bu hafta"
+    case .month: return "Bu ay"
+    }
+  }
   var component: Calendar.Component {
     switch self {
     case .day: return .day

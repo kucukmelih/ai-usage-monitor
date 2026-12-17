@@ -16,6 +16,7 @@ struct Quota: Identifiable {
   let reset: Date?
   var id: String { service.rawValue + "/" + key }
   var title: String { model.isEmpty ? window : model + " · " + window }
+  var isShort: Bool { window == "5 saat" || window == "Günlük" }
   var forecast: Date?
 }
 struct Issue: LocalizedError {
@@ -23,9 +24,50 @@ struct Issue: LocalizedError {
   init(_ message: String) { self.message = message }
   var errorDescription: String? { message }
 }
+struct RateLimit: Error { let retryAfter: TimeInterval? }
+/// Wait before the next query after `failures` consecutive 429 responses: 10, 20, 40, then 60 minutes.
+func backoff(_ failures: Int, retryAfter: TimeInterval?) -> TimeInterval {
+  let own = min(3600, 600 * pow(2, Double(max(1, failures) - 1)))
+  return min(6 * 3600, max(own, retryAfter ?? 0))
+}
+extension [Quota] {
+  /// The weekly limit that a shorter window of the same model draws from.
+  func weekly(for q: Quota) -> Quota? {
+    first { $0.service == q.service && $0.model == q.model && $0.window == "Haftalık" }
+  }
+  /// Rows with their own history: shorter windows are covered by their weekly limit.
+  var charted: [Quota] { filter { q in weekly(for: q).map { $0.id == q.id || !q.isShort } ?? true } }
+}
+/// Saved rate limit resets that the user can redeem at any time.
+struct SavedResets {
+  let count: Int
+  let expiry: Date?
+  /// Limits a reset restores on this plan, per https://help.openai.com/en/articles/20001498
+  let scope: String?
+  /// Nil when the service reports none, or does not report them at all.
+  init?(_ json: Any?, plan: String? = nil) {
+    guard let json = json as? JSON, let count = json["availableCount"] as? Int, count > 0 else {
+      return nil
+    }
+    self.count = count
+    switch plan {
+    case "plus": scope = "haftalık + 5 saat"
+    case "pro", "prolite", "promax": scope = "haftalık"
+    case "go": scope = "aylık"
+    default: scope = nil
+    }
+    expiry = (json["credits"] as? [JSON] ?? [])
+      .filter { $0["status"] as? String == "available" }
+      .compactMap { $0["expiresAt"] as? Double }.min().map(Date.init(timeIntervalSince1970:))
+  }
+}
+struct Reading {
+  var rows: [Quota]
+  var resets: SavedResets?
+}
 protocol Source {
   var service: Service { get }
-  func read() async throws -> [Quota]
+  func read() async throws -> Reading
 }
 func timestamp(_ value: Any?) -> Date? {
   guard let s = value as? String else { return nil }

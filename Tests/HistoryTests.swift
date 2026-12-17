@@ -30,6 +30,29 @@ import Foundation
     precondition(again.1 == [80])
     let bins = try db.bins(again.0.id, period: .day, now: start)
     precondition(bins.reduce(0) { $0 + $1.resets } == 1)
+    precondition(backoff(1, retryAfter: nil) == 600 && backoff(2, retryAfter: 0) == 1200)
+    precondition(backoff(9, retryAfter: nil) == 3600 && backoff(1, retryAfter: 5000) == 5000)
+    func quota(_ key: String, _ window: String, _ model: String = "") -> Quota {
+      Quota(service: .claude, key: key, model: model, window: window, used: 1, reset: nil)
+    }
+    let rows = [
+      quota("h", "5 saat"), quota("w", "Haftalık"), quota("wo", "Haftalık", "Opus"),
+      quota("m", "Aylık"), quota("x", "5 saat", "Solo"),
+    ]
+    precondition(rows.weekly(for: rows[0])?.key == "w" && rows.weekly(for: rows[4]) == nil)
+    precondition(rows.charted.map(\.key) == ["w", "wo", "m", "x"])
+    precondition(SavedResets(nil) == nil && SavedResets(["availableCount": 0]) == nil)
+    precondition(SavedResets(["availableCount": 1, "credits": NSNull()])?.count == 1)
+    precondition(SavedResets(["availableCount": 1], plan: "plus")?.scope == "haftalık + 5 saat")
+    precondition(SavedResets(["availableCount": 1], plan: "other")?.scope == nil)
+    let saved = try SavedResets(
+      object(
+        Data(
+          """
+          {"availableCount":2,"credits":[{"status":"redeemed","expiresAt":50},
+          {"status":"available","expiresAt":300},{"status":"available","expiresAt":200}]}
+          """.utf8)))
+    precondition(saved?.count == 2 && saved?.expiry == Date(timeIntervalSince1970: 200))
     print("History checks passed")
   }
 }

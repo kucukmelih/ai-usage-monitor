@@ -101,8 +101,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
     let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
     let width: CGFloat = 384
     let extras = monitor.rows.filter { $0.forecast != nil }.count
-    let errors = monitor.states.values.filter { $0.error != nil && !$0.rows.isEmpty }.count
-    let desired = 534 + max(0, monitor.rows.count - 5) * 68 + extras * 20 + errors * 28
+    let errors = monitor.states.values.filter { $0.warning != nil && !$0.rows.isEmpty }.count
+    let resets = monitor.states.values.filter { $0.resets != nil }.count
+    let desired = 534 + max(0, monitor.rows.count - 5) * 68 + extras * 20 + errors * 28 + resets * 42
     let h = min(bounds.height - 20, CGFloat(min(730, desired)))
     let x =
       monitor.pinned

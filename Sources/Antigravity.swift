@@ -2,8 +2,8 @@ import Foundation
 
 struct Antigravity: Source {
   let service = Service.agy
-  func read() async throws -> [Quota] {
-    try parse(object(CLI.run("agy", ["usage", "--json"])))
+  func read() async throws -> Reading {
+    try Reading(rows: parse(object(CLI.run("agy", ["usage", "--json"]))))
   }
   func parse(_ json: JSON) -> [Quota] {
     guard let command = json["command"] as? JSON, let data = command["data"] as? JSON,

@@ -6,7 +6,7 @@ macOS 14 ve üstünde çalışan SwiftUI menü çubuğu uygulaması. Ek paket ge
 
 - Menü çubuğundaki gösterge simgesi paneli açar. Raptiye, paneli sağ üstte tutar. Esc paneli gizler.
 - Bir limit satırı geçmişini açar. Grafik düğmesiyle genel görünüme dönebilirsiniz.
-- Ok düğmesi verileri yeniler. Uyanıkken yaklaşık iki dakikada bir otomatik sorgu yapılır. Mac uykudan çıkınca veriler yeniden istenir.
+- Ok düğmesi verileri yeniler. Uyanıkken Codex ve Antigravity yaklaşık iki, Claude yaklaşık altı dakikada bir sorgulanır. Mac uykudan çıkınca veriler yeniden istenir.
 - Üç nokta menüsünden oturum açılışında çalışmayı değiştirebilir, bildirim ayarlarını açabilir veya uygulamadan çıkabilirsiniz. macOS izin isterse Sistem Ayarları’ndan onaylayın.
 
 ## Veri kaynakları
@@ -17,13 +17,15 @@ macOS 14 ve üstünde çalışan SwiftUI menü çubuğu uygulaması. Ek paket ge
 | Google Antigravity | [agy usage](https://antigravity.google/docs/cli/commands/usage/) komutunun JSON çıktısı. Aynı kotayı paylaşan modeller birlikte listelenir. |
 | OpenAI Codex | [Codex app-server](https://developers.openai.com/codex/app-server/) üzerinden account/rateLimits/read çağrısı. |
 
-Servisler ayrı ayrı güncellenir. Yalnızca sağlayıcının döndürdüğü limitler görünür. Bağlantı hatasında önceki başarılı değerler eski veri olarak işaretlenir. Kota sorguları için internet gerekir. Uygulamanın ayrı sunucusu yoktur. Uygulama parolaları veya erişim anahtarlarını diske yazmaz. CLI araçları kendi oturumlarını yönetir.
+Codex hesabında kullanılabilir limit sıfırlama hakkı varsa sayısı, [planınızda hangi limitleri yenilediği](https://help.openai.com/en/articles/20001498) ve en yakın son kullanma tarihi kartta görünür. Uygulama bu hakkı kullanmaz.
+
+Servisler ayrı ayrı güncellenir. Yalnızca sağlayıcının döndürdüğü limitler görünür. Bağlantı hatasında önceki başarılı değerler eski veri olarak işaretlenir. Claude sorgu sınırı (429) verirse sunucunun istediği süre, en az 10 dakika beklenir. Sınır sürerse bekleme 20, 40 ve 60 dakikaya çıkar. Bu sırada elle yenileme Claude’u sorgulamaz. Son değerler 30 dakikadan eskiyse uyarı görünür. Kota sorguları için internet gerekir. Uygulamanın ayrı sunucusu yoktur. Uygulama parolaları veya erişim anahtarlarını diske yazmaz. CLI araçları kendi oturumlarını yönetir.
 
 ## Geçmiş ve bildirimler
 
 Veriler yerel olarak `~/Library/Application Support/AI Usage Monitor/history.sqlite` dosyasına kaydedilir. Başlangıç değeri, değişimler ve yaklaşık on dakikada bir ara ölçümler samples tablosuna yazılır. Önceki yenilenme zamanı geçip yeni dönem gözlendiğinde resets tablosuna kayıt düşülür. alerts tablosu aynı dönemde aynı eşikten tekrar bildirim gelmesini engeller. Tek ölçümde birkaç eşik geçilirse en yüksek eşik için tek bildirim gönderilir.
 
-Grafikler bugünü, pazartesiden başlayan haftayı ve takvim ayını gösterir. Artışlar gözlendikleri saate veya güne kaydedilir. Uygulamanın çalışmadığı zamandaki tüketimin tam saati ve arada kaçırılan dönemler bilinemez. Birden fazla dönemde toplam artış 100 yüzde puanı aşabilir. Aynı Mac kullanıcısında servis hesabı değiştirilirse aynı adlı kotaların geçmişi birleşir.
+Grafikler bugünü, pazartesiden başlayan haftayı ve takvim ayını gösterir. Artışlar gözlendikleri saate veya güne kaydedilir. Uygulamanın çalışmadığı zamandaki tüketimin tam saati ve arada kaçırılan dönemler bilinemez. Tüketim, haftalık limitin yüzdesi olarak gösterilir. 5 saatlik ve günlük satırlar bağlı oldukları haftalık limitin geçmişini açar. Haftalık limiti olmayan kotalar kendi limitlerinin yüzdesini gösterir. Aralıkta limit yenilenirse toplam %100’ü aşabilir. Aynı Mac kullanıcısında servis hesabı değiştirilirse aynı adlı kotaların geçmişi birleşir.
 
 Tükenme hesabı son bir saat ve mevcut dönem içindeki en eski ölçümden itibaren ortalama artışı kullanır. En az beş dakika ve pozitif artış gerekir. Yenilenmeden önce tükenme beklenmiyorsa tahmin görünmez.
 

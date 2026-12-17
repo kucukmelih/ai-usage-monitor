@@ -18,6 +18,7 @@ extension Service {
   }
 }
 func number(_ x: Double) -> String { x.formatted(.number.precision(.fractionLength(0...2))) }
+func percent(_ x: Double) -> String { "%" + number(x) }
 func stamp(_ date: Date) -> String {
   date.formatted(
     .dateTime.day().month(.abbreviated).hour().minute().locale(Locale(identifier: "tr_TR")))
@@ -98,7 +99,7 @@ struct Card: View {
             .help("Son başarılı güncelleme")
         }
       }.padding(.horizontal, 6)
-      if let error = state.error {
+      if let error = state.warning {
         Label(
           (state.rows.isEmpty ? "" : "Eski veri · ") + error,
           systemImage: "exclamationmark.triangle"
@@ -106,11 +107,25 @@ struct Card: View {
       } else if state.rows.isEmpty {
         Text("Kota alınıyor…").font(.caption).foregroundStyle(.secondary).padding(6)
       }
+      if let resets = state.resets {
+        Label {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("\(resets.count) sıfırlama hakkı" + (resets.scope.map { " · " + $0 } ?? ""))
+              .fontWeight(.medium)
+            if let expiry = resets.expiry {
+              Text("Son kullanma · " + stamp(expiry)).foregroundStyle(.secondary)
+            }
+          }
+        } icon: {
+          Image(systemName: "gift.fill")
+        }.font(.caption).foregroundStyle(service.tint).padding(6)
+          .help("Limitinizi istediğiniz zaman sıfırlamak için Codex’te kullanabilirsiniz")
+      }
       ForEach(state.rows) { q in
         Button {
           select(q.id)
         } label: {
-          Meter(q: q, stale: state.error != nil)
+          Meter(q: q, stale: state.warning != nil)
         }.buttonStyle(.plain).help("Kullanım geçmişi")
       }
     }.padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 6)
@@ -123,6 +138,10 @@ struct HistoryView: View {
   let q: Quota
   @State private var period = Period.day
   @State private var focus: Date?
+  var scope: String {
+    let limit = q.window == "Haftalık" ? "haftalık limit" : "“" + q.title + "” limiti"
+    return (q.model.isEmpty || q.window != "Haftalık" ? "" : q.model + " · ") + limit
+  }
   func label(_ date: Date) -> String {
     switch period {
     case .day:
@@ -139,7 +158,7 @@ struct HistoryView: View {
     let total = bins.reduce(0) { $0 + $1.delta }
     VStack(alignment: .leading, spacing: 14) {
       Picker("Limit", selection: $monitor.selected) {
-        ForEach(monitor.rows) { item in
+        ForEach(monitor.rows.charted) { item in
           Text(item.service.rawValue + " · " + item.title).tag(Optional(item.id))
         }
       }.labelsHidden().frame(maxWidth: .infinity)
@@ -147,14 +166,23 @@ struct HistoryView: View {
         ForEach(Period.allCases, id: \.self) { Text($0.rawValue) }
       }.pickerStyle(.segmented).labelsHidden()
       VStack(alignment: .leading, spacing: 12) {
-        Text("Ölçülen tüketim").foregroundStyle(.secondary)
-        Text(number(total) + " yüzde puan").font(
-          .system(size: 24, weight: .semibold, design: .rounded))
+        Text(period.current + " kullanılan · " + scope).foregroundStyle(.secondary).lineLimit(2)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          Text(percent(total)).font(.system(size: 24, weight: .semibold, design: .rounded))
+          if total > 100 {
+            Text("≈ " + (total / 100).formatted(.number.precision(.fractionLength(1)))
+              + " tam limit").foregroundStyle(.secondary)
+          }
+        }
         HStack(alignment: .bottom, spacing: 2) {
           ForEach(Array(bins.enumerated()), id: \.offset) { i, b in
             VStack(spacing: 6) {
               Image(systemName: "arrow.clockwise").font(.system(size: 8)).opacity(
                 b.resets > 0 ? 1 : 0)
+              if period == .week {
+                Text(b.observed ? percent(b.delta.rounded()) : "–").font(.system(size: 10))
+                  .monospacedDigit().foregroundStyle(.secondary).fixedSize()
+              }
               RoundedRectangle(cornerRadius: 4).fill(.primary.opacity(b.observed ? 0.09 : 0.03))
                 .frame(height: 142)
                 .overlay(alignment: .bottom) {
@@ -171,13 +199,13 @@ struct HistoryView: View {
           }
         }
         if let bin = bins.first(where: { $0.id == focus }) {
-          Text(stamp(bin.id) + " · " + (bin.observed ? number(bin.delta) + " puan" : "Ölçüm yok"))
+          Text(stamp(bin.id) + " · " + (bin.observed ? percent(bin.delta) : "Ölçüm yok"))
         } else {
           Text("Yenilenme sayısı · \(bins.reduce(0){$0+$1.resets})")
         }
       }.padding(16).background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 16))
       Text(
-        "İlk ölçümden sonraki artışlar gösterilir. ↻ işareti limitin yenilendiği aralığı gösterir."
+        "%100, limitin tamamıdır. 5 saatlik ve günlük kullanım, bağlı olduğu haftalık limit üzerinden gösterilir. ↻ işareti limitin yenilendiği aralığı gösterir."
       ).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }.padding(4)
   }
@@ -187,7 +215,10 @@ struct Widget: View {
   let pin: () -> Void
   @State private var login = SMAppService.mainApp.status == .enabled
   @Environment(\.accessibilityReduceMotion) var reduce
-  var current: Quota? { monitor.rows.first { $0.id == monitor.selected } }
+  var current: Quota? {
+    guard let q = monitor.rows.first(where: { $0.id == monitor.selected }) else { return nil }
+    return q.isShort ? monitor.rows.weekly(for: q) ?? q : q
+  }
   func icon(_ name: String, _ help: String, _ action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Image(systemName: name).frame(width: 25, height: 25).contentShape(Rectangle())
@@ -201,11 +232,11 @@ struct Widget: View {
           .system(size: 18, weight: .bold, design: .rounded))
         Spacer()
         icon("chart.bar.xaxis", "Kullanım geçmişi") {
-          monitor.selected = current == nil ? monitor.rows.first?.id : nil
+          monitor.selected = current == nil ? monitor.rows.charted.first?.id : nil
         }.disabled(monitor.rows.isEmpty)
         icon(monitor.pinned ? "pin.fill" : "pin", "Sağ üste sabitle", pin).foregroundStyle(
           monitor.pinned ? Color.accentColor : Color.primary)
-        icon("arrow.clockwise", "Yenile") { monitor.refresh() }.disabled(monitor.busy)
+        icon("arrow.clockwise", "Yenile") { monitor.refresh(manual: true) }.disabled(monitor.busy)
           .keyboardShortcut("r")
         Menu {
           Toggle(
@@ -241,7 +272,11 @@ struct Widget: View {
         } else {
           VStack(spacing: 9) {
             ForEach(Service.allCases) { s in
-              Card(service: s, state: monitor.states[s] ?? Snapshot()) { monitor.selected = $0 }
+              Card(service: s, state: monitor.states[s] ?? Snapshot()) { id in
+                let q = monitor.rows.first { $0.id == id }
+                monitor.selected =
+                  q.flatMap { $0.isShort ? monitor.rows.weekly(for: $0)?.id : nil } ?? id
+              }
             }
           }
         }
@@ -258,7 +293,7 @@ struct Widget: View {
         if let issue = monitor.problem {
           Text(issue).foregroundStyle(.orange)
         } else {
-          Label("2 dk", systemImage: "arrow.triangle.2.circlepath")
+          Label("2 dk · Claude 6 dk", systemImage: "arrow.triangle.2.circlepath")
         }
       }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
     }.padding(13).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))

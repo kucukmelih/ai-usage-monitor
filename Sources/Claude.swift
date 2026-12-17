@@ -2,7 +2,7 @@ import Foundation
 
 struct Claude: Source {
   let service = Service.claude
-  func read() async throws -> [Quota] {
+  func read() async throws -> Reading {
     let data = try CLI.run(
       "security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"])
     guard let auth = try object(data)["claudeAiOauth"] as? JSON,
@@ -15,12 +15,19 @@ struct Claude: Source {
     let session = URLSession(configuration: .ephemeral)
     defer { session.invalidateAndCancel() }
     let (body, response) = try await session.data(for: req)
-    let code = (response as? HTTPURLResponse)?.statusCode
+    let http = response as? HTTPURLResponse
+    let code = http?.statusCode
     guard code == 200 else {
-      if code == 429 { throw Issue("Sorgu sınırına ulaşıldı") }
-      throw Issue("Claude Code oturumunu yenileyin (\(code ?? 0))")
+      if code == 429 {
+        throw RateLimit(
+          retryAfter: http?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init))
+      }
+      if code == 401 || code == 403 {
+        throw Issue("Claude Code oturumunu yenileyin (\(code ?? 0))")
+      }
+      throw Issue("Anthropic yanıt vermedi (\(code ?? 0))")
     }
-    return try parse(object(body))
+    return try Reading(rows: parse(object(body)))
   }
   func parse(_ json: JSON) -> [Quota] {
     let periods = [
