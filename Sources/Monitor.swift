@@ -21,12 +21,19 @@ struct Snapshot {
   @Published var busy = false
   @Published var pinned = UserDefaults.standard.bool(forKey: "pinned")
   @Published var problem: String?
-  @Published var selected: String?
+  /// Antigravity is off by default: not shown, queried, recorded or notified.
+  @Published var showsAntigravity = UserDefaults.standard.bool(forKey: "showsAntigravity") {
+    didSet {
+      UserDefaults.standard.set(showsAntigravity, forKey: "showsAntigravity")
+      if showsAntigravity { refresh() }
+    }
+  }
+  var services: [Service] { Service.allCases.filter { $0 != .agy || showsAntigravity } }
   let history: History?
   var timer: Timer?
   private var asked = [Service: Date]()
   private var limits = [Service: Int]()
-  var rows: [Quota] { Service.allCases.flatMap { states[$0]?.rows ?? [] } }
+  var rows: [Quota] { services.flatMap { states[$0]?.rows ?? [] } }
   init() {
     history = try? History()
     if history == nil { problem = "Geçmiş açılamadı" }
@@ -48,7 +55,9 @@ struct Snapshot {
   func refresh(manual: Bool = false) {
     guard !busy else { return }
     let all: [any Source] = [Claude(), Antigravity(), Codex()]
-    let sources = all.filter { due($0.service, manual: manual) }
+    let sources = all.filter {
+      services.contains($0.service) && due($0.service, manual: manual)
+    }
     guard !sources.isEmpty else { return }
     for source in sources { asked[source.service] = Date() }
     busy = true

@@ -27,8 +27,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
     withExtendedLifetime(delegate) { app.run() }
   }
   let monitor = Monitor()
+  let roles = RolesStore()
+  let local = LocalStore()
+  var contentHeight: CGFloat = Layout.header
   let panel = Panel(
-    contentRect: NSRect(x: 0, y: 0, width: 384, height: 604),
+    contentRect: NSRect(x: 0, y: 0, width: Layout.width, height: Layout.header),
     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   var item: NSStatusItem!
   var subscription: AnyCancellable?
@@ -36,11 +39,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
     NSApp.setActivationPolicy(.accessory)
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let button = item.button!
-    button.image =
-      NSImage(
-        systemSymbolName: "gauge.with.dots.needle.67percent",
-        accessibilityDescription: "AI Usage Monitor")
-      ?? NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: "AI Usage Monitor")
+    button.image = Icon.status
     button.target = self
     button.action = #selector(toggle)
     button.toolTip = "AI Usage Monitor"
@@ -62,20 +61,27 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
         UserDefaults.standard.set(true, forKey: "loginConfigured")
       }
     }
-    let host = NSHostingView(rootView: Widget(monitor: monitor) { [weak self] in self?.pin() })
+    let host = NSHostingView(
+      rootView: Widget(monitor: monitor, roles: roles, local: local, pin: { [weak self] in self?.pin() }) {
+        [weak self] height in
+        guard let self, height != self.contentHeight else { return }
+        self.contentHeight = height
+        // Resizing inside SwiftUI's own layout pass is not allowed.
+        DispatchQueue.main.async { if self.panel.isVisible { self.place() } }
+      })
     host.sizingOptions = []
     panel.contentView = host
     subscription = monitor.$busy.receive(on: RunLoop.main).sink { [weak self] busy in
       guard let self, !busy else { return }
       self.item.button?.toolTip = self.monitor.rows.map {
-        $0.service.rawValue + " · " + $0.title + " %" + number($0.used)
+        $0.service.rawValue + " " + $0.limitName + " %" + number(100 - $0.used) + " kaldı"
       }.joined(separator: "\n")
-      if self.panel.isVisible { self.place() }
     }
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     monitor.start()
+    local.start { [weak self] in self?.panel.isVisible ?? false }
     if monitor.pinned || !UserDefaults.standard.bool(forKey: "introduced") {
       show()
       UserDefaults.standard.set(true, forKey: "introduced")
@@ -99,19 +105,18 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
     else { return }
     let bounds = screen.visibleFrame
     let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
-    let width: CGFloat = 384
-    let extras = monitor.rows.filter { $0.forecast != nil }.count
-    let errors = monitor.states.values.filter { $0.warning != nil && !$0.rows.isEmpty }.count
-    let resets = monitor.states.values.filter { $0.resets != nil }.count
-    let desired = 534 + max(0, monitor.rows.count - 5) * 68 + extras * 20 + errors * 28 + resets * 42
-    let h = min(bounds.height - 20, CGFloat(min(730, desired)))
+    let width = Layout.width
+    let h = min(bounds.height - 20, contentHeight, Layout.maxHeight)
     let x =
       monitor.pinned
       ? bounds.maxX - width - 10
       : max(bounds.minX + 6, min(anchor.midX - width / 2, bounds.maxX - width - 6))
-    panel.setFrame(NSRect(x: x, y: bounds.maxY - h - 6, width: width, height: h), display: true)
+    let frame = NSRect(x: x.rounded(), y: bounds.maxY - h - 6, width: width, height: h)
+    if frame != panel.frame { panel.setFrame(frame, display: true, animate: false) }
   }
   func show() {
+    local.refresh()
+    panel.contentView?.layoutSubtreeIfNeeded()
     place()
     panel.makeKeyAndOrderFront(nil)
   }

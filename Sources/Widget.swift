@@ -1,303 +1,308 @@
 import ServiceManagement
 import SwiftUI
 
-extension Service {
-  var tint: Color {
-    switch self {
-    case .claude: return Color(red: 0.88, green: 0.42, blue: 0.26)
-    case .agy: return Color(red: 0.34, green: 0.52, blue: 0.98)
-    case .codex: return Color(red: 0.07, green: 0.68, blue: 0.54)
-    }
-  }
-  var symbol: String {
-    switch self {
-    case .claude: return "sun.max.fill"
-    case .agy: return "mountain.2.fill"
-    case .codex: return "terminal.fill"
-    }
-  }
+func number(_ x: Double) -> String { x.formatted(.number.precision(.fractionLength(0))) }
+
+private let localTime = Date.FormatStyle(locale: Locale(identifier: "tr_TR")).hour().minute()
+private func stamp(_ date: Date, full: Bool = false) -> String {
+  if full { return date.formatted(localTime.day().month(.wide).year().second()) }
+  return date.formatted(
+    Calendar.current.isDateInToday(date) ? localTime : localTime.day().month(.abbreviated))
 }
-func number(_ x: Double) -> String { x.formatted(.number.precision(.fractionLength(0...2))) }
-func percent(_ x: Double) -> String { "%" + number(x) }
-func stamp(_ date: Date) -> String {
-  date.formatted(
-    .dateTime.day().month(.abbreviated).hour().minute().locale(Locale(identifier: "tr_TR")))
+
+private func span(_ seconds: TimeInterval) -> String {
+  guard seconds > 0 else { return "Bekleniyor" }
+  let minutes = Int(ceil(seconds / 60))
+  if minutes >= 1440 { return "\(minutes / 1440) gün \(minutes / 60 % 24) sa" }
+  if minutes < 60 { return "\(minutes) dk" }
+  return "\(minutes / 60) sa" + (minutes % 60 > 0 ? " \(minutes % 60) dk" : "")
 }
-struct Countdown: View {
-  let end: Date
-  func remaining(_ now: Date) -> String {
-    let n = Int(ceil(end.timeIntervalSince(now)))
-    guard n > 0 else { return "Güncelleme bekleniyor" }
-    return (n >= 86400 ? "\(n/86400)g " : "")
-      + String(format: "%02d:%02d:%02d", n / 3600 % 24, n / 60 % 60, n % 60)
-  }
-  var body: some View {
-    TimelineView(.periodic(from: .now, by: 1)) { context in
-      Text(remaining(context.date)).monospacedDigit()
-    }
-  }
+
+extension Quota {
+  var limitName: String { model.isEmpty ? window : model + ", " + window }
 }
-struct Meter: View {
+
+private enum Column {
+  static let reset: CGFloat = 94
+  static let left: CGFloat = 50
+}
+
+private struct LimitRow: View {
   let q: Quota
   let stale: Bool
-  @State private var hover = false
-  var tint: Color { q.used >= 90 ? .red : q.used >= 80 ? .orange : q.service.tint }
+  let now: Date
+  @AppStorage("showsUsed") private var showsUsed = false
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 5) {
-        Text(q.title).fontWeight(.medium).lineLimit(2).help(q.title)
-        Spacer(minLength: 1)
-        HStack(spacing: 4) {
-          Text("%" + number(q.used)).fontWeight(.semibold)
-          Text("· %" + number(100 - q.used) + " kaldı").foregroundStyle(.secondary)
-        }.monospacedDigit().fixedSize()
+    let left = 100 - q.used
+    let shown = showsUsed ? q.used : left
+    let low = left <= 10
+    let tint: Color = stale ? .quiet : low ? .alarmText : q.service.accent
+    let duration = q.reset.map { span($0.timeIntervalSince(now)) } ?? "—"
+    let reset =
+      q.reset.map { "Yenilenme " + stamp($0, full: true) } ?? "Yenilenme zamanı bilinmiyor"
+    VStack(alignment: .leading, spacing: 0) {
+      if !q.model.isEmpty {
+        Text(q.model).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
+          .fixedSize(horizontal: false, vertical: true).padding(.top, 5)
       }
-      GeometryReader { g in
-        Capsule().fill(.primary.opacity(0.085))
-          .overlay(alignment: .leading) {
-            Capsule().fill(
-              LinearGradient(
-                colors: [tint.opacity(0.72), tint], startPoint: .leading, endPoint: .trailing)
-            )
-            .frame(width: g.size.width * q.used / 100)
-            .animation(.smooth(duration: 0.4), value: q.used)
+      HStack(spacing: 0) {
+        Text(q.window).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 2) {
+          ForEach(0..<10, id: \.self) { i in
+            RoundedRectangle(cornerRadius: 1.5)
+              .fill(Color.ink.opacity(0.12))
+              .frame(width: 6, height: 10)
+              .overlay(alignment: .leading) {
+                // Half steps keep partial units legible on non-Retina displays.
+                let halves = min(2, max(0, (shown / 5).rounded() - Double(i * 2)))
+                Rectangle().fill(tint).frame(width: 3 * halves)
+              }.clipShape(RoundedRectangle(cornerRadius: 1.5))
           }
-      }.frame(height: 6)
-      if let end = q.reset {
-        HStack(spacing: 4) {
-          Image(systemName: "arrow.clockwise")
-          Text(stamp(end))
-          Spacer()
-          if !stale { Countdown(end: end) }
-        }.foregroundStyle(.secondary).font(.system(size: 11))
+        }
+        Text("%" + number(shown)).font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(low ? Color.alarmText : .ink)
+          .frame(width: Column.left, alignment: .trailing)
+        Text(duration).foregroundStyle(Color.quiet).frame(width: Column.reset, alignment: .trailing)
+      }.frame(height: 23)
+      if low {
+        HStack(spacing: 5) {
+          Image(systemName: "exclamationmark.triangle.fill")
+          Text(left == 0 ? "Tükendi" : "Az kaldı").fontWeight(.semibold)
+        }.font(.system(size: 11)).foregroundStyle(Color.alarmText)
+          .padding(.bottom, 3)
       }
-      if !stale, let eta = q.forecast, eta > Date() {
-        Label("Tahmini tükenme · " + stamp(eta), systemImage: "chart.line.uptrend.xyaxis")
-          .font(.system(size: 11)).foregroundStyle(.secondary)
-      }
-    }.font(.system(size: 12)).padding(6)
-      .background(.primary.opacity(hover ? 0.055 : 0), in: RoundedRectangle(cornerRadius: 9))
-      .contentShape(Rectangle()).onHover { hover = $0 }.animation(
-        .easeOut(duration: 0.14), value: hover)
+    }.help(q.limitName + "\n" + reset)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(q.service.title + ", " + q.limitName)
+      .accessibilityValue(
+        [
+          stale ? "Eski veri" : nil, low ? "Kota uyarısı" : nil,
+          "Yüzde " + number(shown) + (showsUsed ? " kullanıldı" : " kaldı"), duration == "—" ? nil : duration, reset,
+        ].compactMap { $0 }.joined(separator: ". "))
   }
 }
-struct Card: View {
+
+private struct UsageGroup: View {
   let service: Service
   let state: Snapshot
-  let select: (String) -> Void
+  let now: Date
+  @AppStorage("showsUsed") private var showsUsed = false
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 3) {
-      HStack(spacing: 7) {
-        Image(systemName: service.symbol).font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(service.tint)
-          .frame(width: 23, height: 23).background(
-            service.tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
-        Text(service.rawValue).font(.system(size: 13, weight: .semibold))
-        Spacer()
-        if let date = state.date {
-          Text(date, style: .time).monospacedDigit().font(.caption).foregroundStyle(.secondary)
-            .help("Son başarılı güncelleme")
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 0) {
+        Text(service.title).font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(Color.ink).accessibilityAddTraits(.isHeader)
+          .help(state.date.map { "Son güncelleme " + stamp($0, full: true) } ?? service.title)
+        if let resets = state.resets {
+          let detail =
+            (["Codex’te kullanabilirsiniz."]
+            + [
+              resets.scope.map { "Kapsamı " + $0 + "." },
+              resets.expiry.map { "Son kullanım " + stamp($0, full: true) },
+            ].compactMap { $0 })
+            .joined(separator: " ")
+          Text("\(resets.count) sıfırlama hakkı").padding(.leading, 7)
+            .help(detail).accessibilityHint(detail)
         }
-      }.padding(.horizontal, 6)
-      if let error = state.warning {
+        Spacer(minLength: 0)
+        if !state.rows.isEmpty {
+          Button {
+            showsUsed.toggle()
+          } label: {
+            HStack(spacing: 4) {
+              Image(systemName: "arrow.left.arrow.right").font(.system(size: 8, weight: .semibold))
+              Text(showsUsed ? "Kullanılan" : "Kalan")
+            }.padding(.horizontal, 5).frame(height: 24)
+          }.buttonStyle(PressStyle()).padding(.trailing, -5)
+            .help(showsUsed ? "Kalanı göster" : "Kullanılanı göster")
+            .accessibilityLabel(showsUsed ? "Kullanılan" : "Kalan")
+            .accessibilityHint(showsUsed ? "Kalanı gösterir" : "Kullanılanı gösterir")
+          Text("Yenilenme").frame(width: Column.reset, alignment: .trailing)
+        }
+      }.font(.system(size: 11)).foregroundStyle(Color.quiet).frame(height: 22)
+      if let warning = state.warning {
+        let message =
+          state.retry.map { "Sorgu sınırına ulaşıldı. \(stamp($0)) sonrası tekrar denenecek." }
+          ?? warning
         Label(
-          (state.rows.isEmpty ? "" : "Eski veri · ") + error,
+          (state.rows.isEmpty ? "" : "Eski veri. ") + message,
           systemImage: "exclamationmark.triangle"
-        ).font(.caption).foregroundStyle(.orange).padding(6)
+        )
+        .font(.system(size: 11)).foregroundStyle(Color.alarmText)
+        .fixedSize(horizontal: false, vertical: true).padding(.vertical, 3)
       } else if state.rows.isEmpty {
-        Text("Kota alınıyor…").font(.caption).foregroundStyle(.secondary).padding(6)
-      }
-      if let resets = state.resets {
-        Label {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("\(resets.count) sıfırlama hakkı" + (resets.scope.map { " · " + $0 } ?? ""))
-              .fontWeight(.medium)
-            if let expiry = resets.expiry {
-              Text("Son kullanma · " + stamp(expiry)).foregroundStyle(.secondary)
-            }
-          }
-        } icon: {
-          Image(systemName: "gift.fill")
-        }.font(.caption).foregroundStyle(service.tint).padding(6)
-          .help("Limitinizi istediğiniz zaman sıfırlamak için Codex’te kullanabilirsiniz")
+        Text("Limitler alınıyor…").foregroundStyle(Color.quiet).frame(height: 23)
       }
       ForEach(state.rows) { q in
-        Button {
-          select(q.id)
-        } label: {
-          Meter(q: q, stale: state.warning != nil)
-        }.buttonStyle(.plain).help("Kullanım geçmişi")
+        LimitRow(q: q, stale: state.warning != nil, now: now)
       }
-    }.padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 6)
-      .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 16))
-      .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.065)))
+    }.padding(.vertical, 8)
   }
 }
-struct HistoryView: View {
-  @ObservedObject var monitor: Monitor
-  let q: Quota
-  @State private var period = Period.day
-  @State private var focus: Date?
-  var scope: String {
-    let limit = q.window == "Haftalık" ? "haftalık limit" : "“" + q.title + "” limiti"
-    return (q.model.isEmpty || q.window != "Haftalık" ? "" : q.model + " · ") + limit
+
+/// The local model has no quota, so its group shows the tokens it has processed.
+private struct LocalUsage: View {
+  let status: LocalStatus
+
+  func row(_ title: String, _ count: LocalStatus.Count) -> some View {
+    HStack(spacing: 0) {
+      Text(title).frame(maxWidth: .infinity, alignment: .leading)
+      Text(count.input.formatted(.number.locale(Locale(identifier: "tr_TR"))))
+        .font(.system(size: 13, weight: .semibold)).frame(width: 92, alignment: .trailing)
+      Text(count.output.formatted(.number.locale(Locale(identifier: "tr_TR"))))
+        .font(.system(size: 13, weight: .semibold))
+        .frame(width: Column.reset, alignment: .trailing)
+    }.frame(height: 23).accessibilityElement(children: .ignore)
+      .accessibilityLabel("Qwen4, " + title)
+      .accessibilityValue("\(count.input) token okudu, \(count.output) token yazdı")
   }
-  func label(_ date: Date) -> String {
-    switch period {
-    case .day:
-      return date.formatted(
-        .dateTime.hour(.twoDigits(amPM: .omitted)).locale(Locale(identifier: "tr_TR")))
-    case .week:
-      return date.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: "tr_TR")))
-    case .month: return String(Calendar.current.component(.day, from: date))
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 0) {
+        Text("Qwen4").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.ink)
+          .accessibilityAddTraits(.isHeader)
+        if status.state == .ready { Text("Açık").padding(.leading, 7) }
+        Spacer(minLength: 0)
+        Text("Okunan token").frame(width: 92, alignment: .trailing)
+        Text("Yazılan token").frame(width: Column.reset, alignment: .trailing)
+      }.font(.system(size: 11)).foregroundStyle(Color.quiet).frame(height: 22)
+      row("Bugün", status.usage.today)
+      row("Toplam", status.usage.total)
+    }.padding(.vertical, 8)
+  }
+}
+
+private struct UsageView: View {
+  @ObservedObject var monitor: Monitor
+  @ObservedObject var local: LocalStore
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 30)) { context in
+      VStack(alignment: .leading, spacing: 0) {
+        let dates = monitor.services.compactMap { monitor.states[$0]?.date }
+        ForEach(monitor.services) { service in
+          UsageGroup(
+            service: service, state: monitor.states[service] ?? Snapshot(), now: context.date)
+          if service != monitor.services.last || local.status != nil || !dates.isEmpty {
+            Rule()
+          }
+        }
+        if let status = local.status {
+          LocalUsage(status: status)
+          if !dates.isEmpty { Rule() }
+        }
+        if let problem = monitor.problem {
+          Text(problem).foregroundStyle(Color.alarmText).fixedSize(
+            horizontal: false, vertical: true
+          )
+          .padding(.vertical, 6)
+        }
+        if let date = dates.max() {
+          HStack {
+            Text("Son güncelleme")
+            Spacer()
+            Text(stamp(date))
+          }.foregroundStyle(Color.quiet).font(.system(size: 11)).frame(height: 30)
+            .help(
+              monitor.services.compactMap { service in
+                monitor.states[service]?.date.map { service.title + " " + stamp($0, full: true) }
+              }.joined(separator: "\n"))
+        }
+      }
     }
   }
-  var body: some View {
-    let bins = (try? monitor.history?.bins(q.id, period: period)) ?? []
-    let peak = max(1, bins.map(\.delta).max() ?? 0)
-    let total = bins.reduce(0) { $0 + $1.delta }
-    VStack(alignment: .leading, spacing: 14) {
-      Picker("Limit", selection: $monitor.selected) {
-        ForEach(monitor.rows.charted) { item in
-          Text(item.service.rawValue + " · " + item.title).tag(Optional(item.id))
-        }
-      }.labelsHidden().frame(maxWidth: .infinity)
-      Picker("Dönem", selection: $period) {
-        ForEach(Period.allCases, id: \.self) { Text($0.rawValue) }
-      }.pickerStyle(.segmented).labelsHidden()
-      VStack(alignment: .leading, spacing: 12) {
-        Text(period.current + " kullanılan · " + scope).foregroundStyle(.secondary).lineLimit(2)
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Text(percent(total)).font(.system(size: 24, weight: .semibold, design: .rounded))
-          if total > 100 {
-            Text("≈ " + (total / 100).formatted(.number.precision(.fractionLength(1)))
-              + " tam limit").foregroundStyle(.secondary)
-          }
-        }
-        HStack(alignment: .bottom, spacing: 2) {
-          ForEach(Array(bins.enumerated()), id: \.offset) { i, b in
-            VStack(spacing: 6) {
-              Image(systemName: "arrow.clockwise").font(.system(size: 8)).opacity(
-                b.resets > 0 ? 1 : 0)
-              if period == .week {
-                Text(b.observed ? percent(b.delta.rounded()) : "–").font(.system(size: 10))
-                  .monospacedDigit().foregroundStyle(.secondary).fixedSize()
-              }
-              RoundedRectangle(cornerRadius: 4).fill(.primary.opacity(b.observed ? 0.09 : 0.03))
-                .frame(height: 142)
-                .overlay(alignment: .bottom) {
-                  RoundedRectangle(cornerRadius: 4).fill(q.service.tint).frame(
-                    height: 142 * b.delta / peak)
-                }
-                .opacity(focus == nil || focus == b.id ? 1 : 0.65)
-              Text(label(b.id)).font(.system(size: 9)).fixedSize().opacity(
-                period == .week || i % (period == .day ? 4 : 5) == 0 ? 1 : 0
-              ).frame(width: 1)
-            }.frame(maxWidth: .infinity).contentShape(Rectangle()).onHover { inside in
-              focus = inside ? b.id : nil
-            }
-          }
-        }
-        if let bin = bins.first(where: { $0.id == focus }) {
-          Text(stamp(bin.id) + " · " + (bin.observed ? percent(bin.delta) : "Ölçüm yok"))
-        } else {
-          Text("Yenilenme sayısı · \(bins.reduce(0){$0+$1.resets})")
-        }
-      }.padding(16).background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 16))
-      Text(
-        "%100, limitin tamamıdır. 5 saatlik ve günlük kullanım, bağlı olduğu haftalık limit üzerinden gösterilir. ↻ işareti limitin yenilendiği aralığı gösterir."
-      ).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-    }.padding(4)
-  }
 }
+
+enum Tab: String, CaseIterable {
+  case usage = "Kullanım"
+  case team = "Ekip"
+  case local = "Yerel"
+}
+
 struct Widget: View {
   @ObservedObject var monitor: Monitor
+  @ObservedObject var roles: RolesStore
+  @ObservedObject var local: LocalStore
   let pin: () -> Void
+  let resize: (CGFloat) -> Void
+  @AppStorage("tab") private var tab = Tab.usage
   @State private var login = SMAppService.mainApp.status == .enabled
-  @Environment(\.accessibilityReduceMotion) var reduce
-  var current: Quota? {
-    guard let q = monitor.rows.first(where: { $0.id == monitor.selected }) else { return nil }
-    return q.isShort ? monitor.rows.weekly(for: q) ?? q : q
+  @Environment(\.accessibilityReduceMotion) private var reduce
+
+  var header: some View {
+    HStack(spacing: 4) {
+      Segments(items: Tab.allCases, selection: $tab, title: { $0.rawValue }).frame(width: 204)
+      Spacer()
+      Button {
+        monitor.refresh(manual: true)
+      } label: {
+        Group {
+          if monitor.busy && !reduce {
+            ProgressView().controlSize(.small)
+          } else {
+            Image(systemName: monitor.busy ? "hourglass" : "arrow.clockwise")
+          }
+        }.frame(width: 28, height: 28)
+      }.buttonStyle(PressStyle()).disabled(monitor.busy).keyboardShortcut("r").help("Yenile (⌘R)")
+        .accessibilityLabel(monitor.busy ? "Yenileniyor" : "Yenile")
+      menu
+    }.font(.system(size: 14, weight: .medium)).padding(.horizontal, Layout.inset)
+      .frame(height: Layout.header).overlay(alignment: .bottom) { Rule() }
   }
-  func icon(_ name: String, _ help: String, _ action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Image(systemName: name).frame(width: 25, height: 25).contentShape(Rectangle())
-    }.buttonStyle(.plain).help(help).accessibilityLabel(help)
+  var menu: some View {
+    Menu {
+      Toggle("Üstte sabit tut", isOn: Binding(get: { monitor.pinned }, set: { _ in pin() }))
+      Toggle("Antigravity’yi göster", isOn: $monitor.showsAntigravity)
+      Divider()
+      Toggle("Oturum açıldığında başlat", isOn: Binding(get: { login }, set: setLogin))
+      Button("Bildirim ayarları") {
+        NSWorkspace.shared.open(
+          URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
+      }
+      Divider()
+      Button("Çık") { NSApp.terminate(nil) }.keyboardShortcut("q")
+    } label: {
+      Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(Rectangle())
+    }.panelMenu()
+      .help("Seçenekler").accessibilityLabel("Seçenekler")
   }
+  func setLogin(_ value: Bool) {
+    do {
+      if value {
+        try SMAppService.mainApp.register()
+      } else {
+        try SMAppService.mainApp.unregister()
+      }
+      if SMAppService.mainApp.status == .requiresApproval {
+        SMAppService.openSystemSettingsLoginItems()
+      }
+    } catch { monitor.problem = "Başlangıç ayarı değiştirilemedi" }
+    login = SMAppService.mainApp.status == .enabled
+  }
+
   var body: some View {
-    VStack(spacing: 9) {
-      HStack(spacing: 4) {
-        if current != nil { icon("chevron.left", "Geri") { monitor.selected = nil } }
-        Text(current == nil ? "AI Usage" : "Geçmiş").font(
-          .system(size: 18, weight: .bold, design: .rounded))
-        Spacer()
-        icon("chart.bar.xaxis", "Kullanım geçmişi") {
-          monitor.selected = current == nil ? monitor.rows.charted.first?.id : nil
-        }.disabled(monitor.rows.isEmpty)
-        icon(monitor.pinned ? "pin.fill" : "pin", "Sağ üste sabitle", pin).foregroundStyle(
-          monitor.pinned ? Color.accentColor : Color.primary)
-        icon("arrow.clockwise", "Yenile") { monitor.refresh(manual: true) }.disabled(monitor.busy)
-          .keyboardShortcut("r")
-        Menu {
-          Toggle(
-            "Oturum açıldığında başlat",
-            isOn: Binding(
-              get: { login },
-              set: { value in
-                do {
-                  if value {
-                    try SMAppService.mainApp.register()
-                  } else {
-                    try SMAppService.mainApp.unregister()
-                  }
-                  if SMAppService.mainApp.status == .requiresApproval {
-                    SMAppService.openSystemSettingsLoginItems()
-                  }
-                } catch { monitor.problem = "Başlangıç ayarı değiştirilemedi" }
-                login = SMAppService.mainApp.status == .enabled
-              }))
-          Button("Bildirim ayarları") {
-            NSWorkspace.shared.open(
-              URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
-          }
-          Divider()
-          Button("Çık") { NSApp.terminate(nil) }.keyboardShortcut("q")
-        } label: {
-          Image(systemName: "ellipsis.circle")
-        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-      }.font(.system(size: 14, weight: .medium)).padding(.horizontal, 5)
+    let outline = RoundedRectangle(cornerRadius: 13, style: .continuous)
+    VStack(spacing: 0) {
+      header
       ScrollView {
-        if let current {
-          HistoryView(monitor: monitor, q: current)
-        } else {
-          VStack(spacing: 9) {
-            ForEach(Service.allCases) { s in
-              Card(service: s, state: monitor.states[s] ?? Snapshot()) { id in
-                let q = monitor.rows.first { $0.id == id }
-                monitor.selected =
-                  q.flatMap { $0.isShort ? monitor.rows.weekly(for: $0)?.id : nil } ?? id
-              }
-            }
+        VStack(spacing: 0) {
+          switch tab {
+          case .usage: UsageView(monitor: monitor, local: local)
+          case .team: TeamView(store: roles)
+          case .local: LocalView(store: local, roles: roles)
           }
-        }
-      }.scrollIndicators(.never)
-      HStack(spacing: 5) {
-        if monitor.busy {
-          ProgressView().controlSize(.mini)
-          Text("Güncelleniyor…")
-        } else if let date = monitor.states.values.compactMap(\.date).max() {
-          Text("Son güncelleme")
-          Text(date.formatted(date: .omitted, time: .standard)).monospacedDigit()
-        }
-        Spacer()
-        if let issue = monitor.problem {
-          Text(issue).foregroundStyle(.orange)
-        } else {
-          Label("2 dk · Claude 6 dk", systemImage: "arrow.triangle.2.circlepath")
-        }
-      }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
-    }.padding(13).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
-      .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.18)))
-      .animation(reduce ? nil : .easeInOut(duration: 0.2), value: current != nil)
+        }.padding(.horizontal, Layout.inset).frame(maxWidth: .infinity)
+          .fixedSize(horizontal: false, vertical: true)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            resize(Layout.header + ceil($0))
+          }
+      }.scrollBounceBehavior(.basedOnSize).id(tab)
+    }.frame(width: Layout.width, alignment: .top)
+      .font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.ink)
+      .background(Color.sheet).clipShape(outline).overlay(outline.strokeBorder(Color.line))
+      .transaction { if reduce { $0.disablesAnimations = true } }
   }
 }
